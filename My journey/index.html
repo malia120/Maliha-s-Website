@@ -57,16 +57,21 @@ main{position:relative;z-index:1}
 /* Without JavaScript the stops are a plain column of cards. */
 .stop{padding:5rem 1.25rem 0}
 .stop-in{display:grid;gap:1.25rem;align-content:start;background:var(--paper);border:1px solid var(--line);padding:1.25rem 1.4rem 1.4rem;max-width:26rem;margin:0 auto}
-/* With JavaScript each stop is one screen of scrolling, and its card opens on the map
-   next to me when I arrive there. Scrolling snaps from one stop to the next. */
+/* With JavaScript each stop is one screen of scrolling, plus extra (--read) when its text is
+   longer than its card. Scrolling moves through the text first, then on to the next stop. */
 .js{scroll-snap-type:y mandatory}
 .js main{pointer-events:none}
-.js .stop{height:100vh;height:100svh;padding:0;scroll-snap-align:start;scroll-snap-stop:always}
-.js .stop-in{position:fixed;left:0;top:0;z-index:5;width:min(26rem,calc(100vw - 2rem));max-height:calc(100vh - 9rem);max-height:calc(100svh - 9rem);overflow-y:auto;overscroll-behavior:contain;margin:0;visibility:hidden;opacity:0;pointer-events:none;will-change:transform,opacity}
+.js .stop{position:relative;height:calc(100vh + var(--read,0px));height:calc(100svh + var(--read,0px));padding:0}
+.js .stop:last-child{height:calc(100vh + var(--read,0px));height:calc(100lvh + var(--read,0px))}
+.snap{position:absolute;left:0;width:1px;height:1px;scroll-snap-align:start;scroll-snap-stop:always}
+.js .stop-in{position:fixed;left:0;top:0;z-index:5;width:min(26rem,calc(100vw - 2rem));max-height:calc(100vh - 9rem);max-height:calc(100svh - 9rem);overflow:hidden;margin:0;visibility:hidden;opacity:0;pointer-events:none;will-change:transform,opacity}
 .js .stop-in.is-now{visibility:visible}
 .js .stop-in.is-open{pointer-events:auto}
 .js .stop.end .stop-in{width:min(30rem,calc(100vw - 2rem));text-align:center}
 .stop.end .reach{justify-items:center}
+.more{display:none}
+.is-long .more{display:block;position:sticky;bottom:-1.4rem;margin:0 -1.4rem;padding:.4rem 1.4rem;background:var(--paper);border-top:1px solid var(--line);font-size:.9rem;color:var(--soft);text-align:left}
+.is-long.is-read .more{visibility:hidden}
 .credit{font-size:.8rem;color:var(--soft)}
 .text{display:grid;gap:.75rem}
 h1,h2{font-family:var(--display);font-weight:500;line-height:1.15;text-wrap:balance;border-top:4px solid var(--c);padding-top:.9rem}
@@ -443,6 +448,10 @@ figcaption{padding-top:.35rem}
         <div><dt>Claude</dt><dd>I ask a separate Claude agent to look for security bugs, then test every button and every page.</dd></div>
       </dl>
       <p>JavaScript, Java, HTML, CSS.</p>
+      <p>I'm constantly reading and finding ways to improve myself.</p>
+    </div>
+    <div class="photos">
+      <figure><img src="img/book.jpg" width="1050" height="1400" loading="lazy" style="object-position:50% 80%" alt="The book A Philosophy of Software Design by John Ousterhout, with a tangle of blue and green lines on its cover."><figcaption>A Philosophy of Software Design, by John Ousterhout</figcaption></figure>
     </div>
   </div>
 </section>
@@ -613,7 +622,8 @@ figcaption{padding-top:.35rem}
   LEG[18] = flyOut;
 
   var W = 1, H = 1, dpr = 1, free = { x: 0, y: 0, w: 1, h: 1 }, K = [], cam = { cx: 0, cy: 0, w: 1 };
-  var t = 0, here = -1, queued = false, tp = [0, 0];
+  var t = 0, here = -1, queued = false, tp = [0, 0], target = 0;
+  var starts = [], reads = [], extra = [], pages = [], tops = [], pts = [], VH = 1;
 
   /* Split a position like 2.4 into the leg (2) and how far along it we are, eased. */
   function part(v) {
@@ -643,6 +653,57 @@ figcaption{padding-top:.35rem}
       free = { x: 16, y: 66, w: W - 32, h: Math.max(110, H * 0.34 - 66) };
     }
     K = VIEWS.map(fit);
+    layout();
+  }
+
+  /* Work out how much of each card does not fit, and add that much scrolling to its stop. */
+  function layout() {
+    var was = pts.length ? where(window.scrollY) : null, old = starts.join() + '/' + reads.join();
+    VH = Math.max(1, secs[0].offsetHeight - (reads[0] || 0));
+    pts = [];
+    blocks.forEach(function (card, i) {
+      if (i < N - 1 && !wide.matches) {
+        var at = P[AT[i]], c = K[i], y = (at[1] - c.cy) / c.w * W + H / 2;   /* where I stand on the map at this stop */
+        tops[i] = Math.max(66, Math.min(Math.max(y + 34, VH * 0.34 + 6), VH - 76 - 160));
+        card.style.maxHeight = (VH - 76 - tops[i]) + 'px';
+      } else card.style.maxHeight = '';
+      card.classList.remove('is-long');
+      var long = card.scrollHeight - card.clientHeight > 1;
+      card.classList.toggle('is-long', long);
+      extra[i] = long ? card.scrollHeight - card.clientHeight : 0;          /* text that does not fit, in pixels */
+      pages[i] = Math.ceil(extra[i] / Math.max(80, (card.clientHeight - 40) * 0.8));
+      reads[i] = Math.round(pages[i] * VH * 0.7);   /* far enough apart that one flick moves one page */
+      secs[i].style.setProperty('--read', reads[i] + 'px');
+    });
+    secs.forEach(function (s, i) {
+      starts[i] = s.offsetTop;
+      /* resting places: the top of the text, then a bit under one card further each time */
+      var n = pages[i], marks = s.querySelectorAll('.snap'), k, m;
+      for (k = 0; k <= n; k++) {
+        m = marks[k] || s.appendChild(document.createElement('i'));
+        m.className = 'snap';
+        var off = n ? Math.round(reads[i] * k / n) : 0;
+        m.style.top = off + 'px';
+        pts.push({ i: i, y: starts[i] + off });
+      }
+      for (; k < marks.length; k++) marks[k].remove();
+    });
+    if (was && old !== starts.join() + '/' + reads.join()) {   /* keep the reader's place when the screen changes */
+      window.scrollTo(0, starts[was.i] + was.read * reads[was.i] + was.go * VH);
+      target = nearest();
+    }
+  }
+  /* Which stop a scroll position belongs to, how much of its text is read, and how far on to the next stop. */
+  function where(y) {
+    var i = N - 1;
+    while (i > 0 && y < starts[i] - 0.5) i--;
+    var d = Math.max(0, y - starts[i]), r = Math.min(d, reads[i]);
+    return { i: i, read: reads[i] ? r / reads[i] : 0, go: i === N - 1 ? 0 : clamp((d - r) / VH, 0, 1) };
+  }
+  function nearest() {
+    var best = 0;
+    pts.forEach(function (q, n) { if (Math.abs(q.y - window.scrollY) < Math.abs(pts[best].y - window.scrollY)) best = n; });
+    return best;
   }
   function setCamera() {
     var p = part(t), A = K[p.i], B = K[p.i + 1], e = p.e, ratio = B.w / A.w;
@@ -837,11 +898,12 @@ figcaption{padding-top:.35rem}
       x = clamp(x, 24, W - cw - 24);
       y = clamp(tp[1] - 70, top, Math.max(top, bottom - ch));
     } else {
-      bottom = H - 76;
       x = (W - cw) / 2;
-      y = Math.max(tp[1] + 34, H * 0.34 + 6);
-      card.style.maxHeight = Math.max(160, bottom - y) + 'px';
+      y = tops[now];
     }
+    var done = reads[now] ? clamp((window.scrollY - starts[now]) / reads[now], 0, 1) : 0;
+    card.scrollTop = extra[now] * done;
+    card.classList.toggle('is-read', done > 0.99);
     card.style.opacity = open.toFixed(3);
     card.style.transform = 'translate(' + x.toFixed(1) + 'px,' + (y + (1 - open) * 14).toFixed(1) + 'px)';
     card.classList.toggle('is-open', open > 0.6);
@@ -858,9 +920,8 @@ figcaption{padding-top:.35rem}
   }
 
   /* How far I have travelled: 0 at the first stop, 1 at the second, and every value in between.
-     Each stop is one screen of scrolling. */
-  function step() { return Math.max(1, secs.length > 1 ? secs[1].offsetTop - secs[0].offsetTop : window.innerHeight); }
-  function read() { t = clamp(window.scrollY / step(), 0, N - 1); }
+     It stands still while a long card is being read. */
+  function read() { var w = where(window.scrollY); t = clamp(w.i + w.go, 0, N - 1); }
   function chrome() {
     prog.style.width = (t / (N - 1) * 100).toFixed(1) + '%';
     veil.style.opacity = smooth(N - 1.5, N - 1.02, t).toFixed(3);   /* the map fades out on the way to the last stop */
@@ -887,29 +948,27 @@ figcaption{padding-top:.35rem}
   function frame() { queued = false; read(); chrome(); draw(); }
   function ask() { if (!queued) { queued = true; requestAnimationFrame(frame); } }
 
-  /* Travel to a stop. */
-  var target = 0;
+  /* Move to a resting place, or straight to a stop. */
+  function rest(n) {
+    target = clamp(n, 0, pts.length - 1);
+    window.scrollTo({ top: pts[target].y, behavior: calm.matches ? 'auto' : 'smooth' });
+  }
   function go(i) {
     i = clamp(i, 0, N - 1);
-    target = i;
-    window.scrollTo({ top: secs[i].offsetTop, behavior: calm.matches ? 'auto' : 'smooth' });
+    for (var n = 0; pts[n].i !== i;) n++;
+    rest(n);
   }
 
-  /* One scroll of the mouse wheel or trackpad moves exactly one stop.
-     If the open card has more to read, it scrolls the card first. */
+  /* One scroll of the mouse wheel or trackpad moves one step: more of the text if there is any, or the next stop. */
   var lastWheel = 0;
   window.addEventListener('wheel', function (e) {
     if (e.ctrlKey || !e.deltaY) return;
-    var c = e.target.closest ? e.target.closest('.stop-in') : null;
-    if (c && c.scrollHeight > c.clientHeight + 1) {
-      if (e.deltaY > 0 ? c.scrollTop + c.clientHeight < c.scrollHeight - 1 : c.scrollTop > 0) return;
-    }
     e.preventDefault();
     var now = performance.now(), fresh = now - lastWheel > 180;
     lastWheel = now;
     if (!fresh) return;
-    var base = Math.abs(t - target) < 1.2 ? target : Math.round(t);
-    go(base + (e.deltaY > 0 ? 1 : -1));
+    var base = Math.abs(pts[target].y - window.scrollY) < VH * 1.2 ? target : nearest();
+    rest(base + (e.deltaY > 0 ? 1 : -1));
   }, { passive: false });
 
   names.forEach(function (name, i) {
@@ -922,7 +981,7 @@ figcaption{padding-top:.35rem}
   [].forEach.call(document.querySelectorAll('[data-go]'), function (b) {
     b.addEventListener('click', function () { go(+b.getAttribute('data-go')); });
   });
-  window.addEventListener('scrollend', function () { target = Math.round(t); });
+  window.addEventListener('scrollend', function () { target = nearest(); });
   prevB.addEventListener('click', function () { go(Math.round(t) - 1); });
   nextB.addEventListener('click', function () { var now = Math.round(t); go(now === N - 1 ? 0 : now + 1); });
   window.addEventListener('keydown', function (e) {
@@ -931,6 +990,11 @@ figcaption{padding-top:.35rem}
     if (e.key === 'ArrowLeft') { go(Math.round(t) - 1); e.preventDefault(); }
   });
 
+  blocks.forEach(function (b) {
+    var m = document.createElement('p');
+    m.className = 'more'; m.textContent = 'Scroll to read more'; m.setAttribute('aria-hidden', 'true');
+    b.appendChild(m);
+  });
   size(); read(); chrome(); draw();
   window.addEventListener('scroll', ask, { passive: true });
   window.addEventListener('resize', function () { size(); ask(); }, { passive: true });
